@@ -1,4 +1,5 @@
 # 6290W Kiosk Switcher
+Full ADB access on the Honeywell 9290W keypad (designed for Vista 20p alarm panels). Due to the firmware being signed with the public AOSP signing key, we are able to write a new firmware patch that enabled ADB access via a recovery update. We can then install a kiosk app (Kiosk Satellite is what has been tested so far). This lets the kiosk run while also keeping the honeywell services running in the background (so you can still use it as part of the alarm system, retaining door opening beeps and alarms). 
 
 Switch between [Kiosk Satellite](https://kiosksatellite.com) and the stock Honeywell Home / Resideo 6290W alarm screen with one tap. A floating button follows you between the two apps. After startup, the Switcher waits for Honeywell initialization before opening the dashboard.
 
@@ -10,9 +11,13 @@ Independent project. Tested on one 6290W running firmware `6290W_02.01.030.0001`
 
 The Switcher uses an overlay, observes foreground tasks and changes Honeywell display settings. It disables automatic return to the home screen and the slideshow. Backlight adjustment is optional. The included APK uses a publicly known Android platform test key. Its signature alone cannot establish authorship. Install only from a trusted copy.
 
+The whole project uses just the microsd card and then ADB network control, so no need to remove the keypad from the wall.
+
 ## 1. Obtaining ADB Access
 
+Download the file **6290W_adb_patch.zip** from the repo, and place it on a FAT32 micro-sd card that contains just one folder named _dload_, with the zip placed in that folder. Insert the microsd card into the keypad, and a popup should appear asking to install a firmware update. Hit ok, and the keypad should reboot with both USB and network ADB access enabled
 
+From here on, all commands can be executed remotely over the network.
 
 ## 2. Install Kiosk Satellite
 
