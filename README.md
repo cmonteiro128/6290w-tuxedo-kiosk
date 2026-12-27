@@ -4,7 +4,7 @@ Switch between [Kiosk Satellite](https://kiosksatellite.com) and the stock Honey
 
 Independent project. Tested on one 6290W running firmware `6290W_02.01.030.0001`, Android 7.1.2 (API 25), ARMv7, with a VISTA-20P. The project recorded continued ECP communication, voice announcements and alarm popups on that unit. Other firmware may use different internal Android services. This is not a guarantee of alarm operation. May also work on the TUXEDOW and TUXEDOWC, but untested
 
--- screenshot here -- 
+![6290W Kiosk Switcher control screen](docs/images/shot1_switcher.png)
 
 ## Before installing
 
