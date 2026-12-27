@@ -37,7 +37,7 @@ Complete the wizard on the keypad and connect to your Home Assistant instance. C
 
 ## 3. Install Switcher 1.0.1
 
-APK for the switcher app is bundled in the repo, screenshot:
+APK for the switcher app is bundled in the repo.
 
 ```bash
 sha256sum -c SHA256SUMS
