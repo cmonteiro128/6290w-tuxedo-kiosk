@@ -2,19 +2,23 @@
 
 Switch between [Kiosk Satellite](https://kiosksatellite.com) and the stock Honeywell Home / Resideo 6290W alarm screen with one tap. A floating button follows you between the two apps. After startup, the Switcher waits for Honeywell initialization before opening the dashboard.
 
-Independent project. Tested on one 6290W running firmware `6290W_02.01.030.0001`, Android 7.1.2 (API 25), ARMv7, with a VISTA-20P. The project recorded continued ECP communication, voice announcements and alarm popups on that unit. Other firmware may use different internal Android services. This is not a guarantee of alarm operation.
+Independent project. Tested on one 6290W running firmware `6290W_02.01.030.0001`, Android 7.1.2 (API 25), ARMv7, with a VISTA-20P. The project recorded continued ECP communication, voice announcements and alarm popups on that unit. Other firmware may use different internal Android services. This is not a guarantee of alarm operation. May also work on the TUXEDOW and TUXEDOWC, but untested
+
+-- screenshot here -- 
 
 ## Before installing
 
-Use an owner-managed test keypad with authorized Android Debug Bridge (ADB) access already configured. This app release contains no firmware or ADB enablement package. Keep another working alarm control available. Leave all Honeywell and Chandelier packages enabled. Record the current return-to-home, slideshow and backlight settings first.
-
 The Switcher uses an overlay, observes foreground tasks and changes Honeywell display settings. It disables automatic return to the home screen and the slideshow. Backlight adjustment is optional. The included APK uses a publicly known Android platform test key. Its signature alone cannot establish authorship. Install only from a trusted copy.
 
-## 1. Install Kiosk Satellite
+## 1. Obtaining ADB Access
 
-Download the **armeabi-v7a** APK from the [tested 2026.12.39 release](https://github.com/jxlarrea/kiosk-satellite/releases/tag/2026.12.39). Kiosk Satellite is distributed separately by its developer. The recorded SHA-256 for that APK is `ca4cce1b83147adbe6453178394169cf797be2fe01903901a730f756a3271706`.
 
-Use a Bash terminal with Android Platform Tools installed. Run from this repository's root. Replace the serial placeholder with the intended entry marked `device`. Stop if the firmware differs. Skip installation and initial setup if Kiosk Satellite is already configured.
+
+## 2. Install Kiosk Satellite
+
+Download the latest **armeabi-v7a** APK from the [Kiosk Satellite repo](https://github.com/jxlarrea/kiosk-satellite/releases). Kiosk Satellite is distributed separately by its developer.
+
+Use a terminal with Android Platform Tools installed. Run from this repository's root. Replace the serial placeholder with the intended entry marked `device`. Stop if the firmware differs. Skip installation and initial setup if Kiosk Satellite is already configured.
 
 ```bash
 adb devices -l
@@ -26,9 +30,9 @@ adb -s "$DEVICE" shell monkey -p me.jxl.kiosk_satellite -c android.intent.catego
 
 Complete the wizard on the keypad and connect to your Home Assistant instance. Choose Native Dashboards because the tested WebView is based on Chrome 52. Skip the optional Android Home role. Grant permissions as needed for the features you use. Confirm the dashboard loads before continuing.
 
-## 2. Install Switcher 1.0.1
+## 3. Install Switcher 1.0.1
 
-Check the bundled APK against [SHA256SUMS](SHA256SUMS). Stop on a mismatch.
+APK for the switcher app is bundled in the repo, screenshot:
 
 ```bash
 sha256sum -c SHA256SUMS
@@ -39,11 +43,11 @@ adb -s "$DEVICE" shell am start -n com.codex.kiosk6290w/.SwitchActivity --es tar
 
 Tap **Alarm** to open Honeywell, then **Kiosk** to return. Drag the button away from important controls. Long-press it for settings. **Boot to Kiosk** defaults to on.
 
-## 3. Check operation
+## 4. Check operation
 
 Let the dashboard idle beyond two minutes, wake the display and try both directions again. Confirm the stock keypad still shows current panel status. During a planned maintenance window, check startup and have the installer verify voice, entry-delay, alarm and fire indications under the site's approved test procedure. If any check fails, return to stock operation.
 
-## Remove the apps
+## Uninstalling
 
 Long-press the button, turn **Boot to Kiosk** off and tap **Restore Stock Timeouts** before uninstalling. If the button is hidden, open settings with the first command below and complete those steps before proceeding.
 
