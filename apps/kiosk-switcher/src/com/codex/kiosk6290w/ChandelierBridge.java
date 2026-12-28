@@ -1,21 +1,27 @@
 package com.codex.kiosk6290w;
 
 import android.app.ActivityManager;
+import android.app.AlarmManager;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.media.AudioManager;
 import android.os.IBinder;
 import android.os.Parcel;
+import android.provider.Settings;
 import android.util.Log;
 
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.TimeZone;
 
 /**
  * Direct Binder bridge to Honeywell/Chandelier system_server services
  * ("keypadmanager" and "displayaudiomanagerservice") verified against
- * 6290W_02.01.030.0001 chandelier-service.odex, plus app-switching helpers.
+ * 6290W_02.01.030.0001 chandelier-service.odex, plus per-app touch-sound
+ * isolation, timezone/TLS clock sanity, and app-switching helpers.
  */
 public final class ChandelierBridge {
     public static final String TAG = "Kiosk6290W";
@@ -23,11 +29,20 @@ public final class ChandelierBridge {
     public static final String PREFS_NAME = "kiosk_switcher_prefs";
     public static final String KEY_BOOT_TO_KIOSK = "boot_to_kiosk";
     public static final String KEY_OVERLAY_MODE = "overlay_mode"; // "pill", "mini", "hidden"
+    public static final String KEY_TOUCH_SOUND_MODE = "touch_sound_mode"; // "honeywell_only", "always_off", "always_on"
+    public static final String KEY_DEFAULT_TIMEZONE = "default_timezone";
     public static final String KEY_POS_X = "pos_x";
     public static final String KEY_POS_Y = "pos_y";
     public static final String KEY_ORIG_HP_TIMEOUT = "orig_hp_timeout";
     public static final String KEY_ORIG_AUTO_SLIDE = "orig_auto_slide";
     public static final String KEY_ORIG_BACKLIGHT = "orig_backlight";
+    public static final String KEY_REOPEN_UI_AFTER_UPDATE = "reopen_ui_after_update";
+    public static final String KEY_LAST_UPDATED_VERSION = "last_updated_version";
+    public static final String KEY_LAST_UPDATE_ERROR = "last_update_error";
+
+    public static final String TOUCH_MODE_HONEYWELL_ONLY = "honeywell_only";
+    public static final String TOUCH_MODE_ALWAYS_OFF = "always_off";
+    public static final String TOUCH_MODE_ALWAYS_ON = "always_on";
 
     public static final String PKG_KIOSK = "me.jxl.kiosk_satellite";
     public static final String CLS_KIOSK_MAIN = "me.jxl.kiosk_satellite.MainActivity";
@@ -144,6 +159,132 @@ public final class ChandelierBridge {
         return transactGetInt(SVC_KEYPAD, DESC_KEYPAD, TX_GET_AUTO_SLIDE);
     }
 
+    /**
+     * Ensures persist.sys.timezone is set so DalClockUtil's VISTA-20P local wall-clock
+     * sync produces accurate UTC Unix timestamps (preventing TLS certificate "not yet valid"
+     * errors when GitHub/Let's Encrypt rotates leaf certificates), and enables
+     * install_non_market_apps for smoother package updates.
+     */
+    public static void ensurePlatformSanity(Context ctx) {
+        try {
+            ContentResolver cr = ctx.getContentResolver();
+            if (Settings.Secure.getInt(cr, Settings.Secure.INSTALL_NON_MARKET_APPS, 0) == 0) {
+                Settings.Secure.putInt(cr, Settings.Secure.INSTALL_NON_MARKET_APPS, 1);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not set install_non_market_apps: " + t);
+        }
+
+        try {
+            String curTz = getSystemProperty("persist.sys.timezone", "").trim();
+            String desiredTz = prefs(ctx).getString(KEY_DEFAULT_TIMEZONE, "America/New_York");
+            if (curTz.isEmpty() && desiredTz != null && !desiredTz.isEmpty()) {
+                applyTimezonePreservingLocalWallClock(ctx, desiredTz);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Timezone sanity check failed: " + t);
+        }
+    }
+
+    public static void applyTimezonePreservingLocalWallClock(Context ctx, String tzId) {
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            long oldNow = System.currentTimeMillis();
+            int oldOffset = TimeZone.getDefault().getOffset(oldNow);
+            TimeZone targetTz = TimeZone.getTimeZone(tzId);
+            am.setTimeZone(tzId);
+            int newOffset = targetTz.getOffset(oldNow);
+            // DalClockUtil wrote local panel time under the old timezone offset; shift UTC epoch
+            // by (oldOffset - newOffset) so local displayed wall-clock time stays unchanged
+            // while UTC advances to true UTC immediately (even before the next ECP time sync).
+            long adjustedUtc = oldNow + (oldOffset - newOffset);
+            if (oldOffset != newOffset && adjustedUtc > 1700000000000L) {
+                am.setTime(adjustedUtc);
+            }
+            prefs(ctx).edit().putString(KEY_DEFAULT_TIMEZONE, tzId).apply();
+            Log.i(TAG, "Applied timezone " + tzId + " (shifted UTC by " + ((oldOffset - newOffset) / 60000) + " min)");
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to apply timezone " + tzId + ": " + t);
+        }
+    }
+
+    /**
+     * Controls Android's system touch-click sound (/system/media/audio/ui/Effect_Tick.ogg,
+     * which Honeywell replaced with the keypad beep).
+     *
+     * In "honeywell_only" mode (default):
+     * - Enabled (1) + loaded whenever a Honeywell/Chandelier package is in front (preserving
+     *   Honeywell keypad beeps and AudioService's onkeyChange alarm-silence hook).
+     * - Disabled (0) + unloaded whenever Kiosk Satellite (or Switcher) is in front, so
+     *   Kiosk Satellite only plays its own Native Dashboard/At-a-Glance tap sounds on
+     *   STREAM_MUSIC without Honeywell's keypad beep layered on top.
+     */
+    public static boolean isHoneywellPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        return pkg.startsWith("com.chandelier.") || pkg.startsWith("com.android.chandelier.");
+    }
+
+    public static void applyTouchSoundForForeground(Context ctx, String foregroundPkg) {
+        String mode = prefs(ctx).getString(KEY_TOUCH_SOUND_MODE, TOUCH_MODE_HONEYWELL_ONLY);
+        final boolean wantSystemTouchBeep;
+        if (TOUCH_MODE_ALWAYS_ON.equals(mode)) {
+            wantSystemTouchBeep = true;
+        } else if (TOUCH_MODE_ALWAYS_OFF.equals(mode)) {
+            wantSystemTouchBeep = false;
+        } else {
+            wantSystemTouchBeep = isHoneywellPackage(foregroundPkg);
+        }
+        setSystemTouchEffectsEnabled(ctx, wantSystemTouchBeep);
+    }
+
+    public static void setSystemTouchEffectsEnabled(Context ctx, boolean enabled) {
+        try {
+            ContentResolver cr = ctx.getContentResolver();
+            int target = enabled ? 1 : 0;
+            int cur = Settings.System.getInt(cr, Settings.System.SOUND_EFFECTS_ENABLED, 1);
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (cur != target) {
+                Settings.System.putInt(cr, Settings.System.SOUND_EFFECTS_ENABLED, target);
+                if (am != null) {
+                    if (enabled) {
+                        am.loadSoundEffects();
+                    } else {
+                        am.unloadSoundEffects();
+                    }
+                }
+                Log.i(TAG, "System Honeywell touch beep -> " + (enabled ? "ENABLED" : "MUTED"));
+            } else if (!enabled && am != null) {
+                // Ensure SoundPool stays unloaded if something reloaded it while in Kiosk
+                am.unloadSoundEffects();
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed to toggle SOUND_EFFECTS_ENABLED: " + t);
+        }
+    }
+
+    public static String cycleTouchSoundMode(Context ctx, String currentTopPkg) {
+        SharedPreferences sp = prefs(ctx);
+        String cur = sp.getString(KEY_TOUCH_SOUND_MODE, TOUCH_MODE_HONEYWELL_ONLY);
+        String next;
+        if (TOUCH_MODE_HONEYWELL_ONLY.equals(cur)) {
+            next = TOUCH_MODE_ALWAYS_OFF;
+        } else if (TOUCH_MODE_ALWAYS_OFF.equals(cur)) {
+            next = TOUCH_MODE_ALWAYS_ON;
+        } else {
+            next = TOUCH_MODE_HONEYWELL_ONLY;
+        }
+        sp.edit().putString(KEY_TOUCH_SOUND_MODE, next).apply();
+        applyTouchSoundForForeground(ctx, currentTopPkg);
+        return next;
+    }
+
+    public static String formatTouchSoundMode(String mode) {
+        if (TOUCH_MODE_ALWAYS_OFF.equals(mode)) return "Always Off";
+        if (TOUCH_MODE_ALWAYS_ON.equals(mode)) return "Always On";
+        return "Honeywell Only";
+    }
+
     public static void setBacklightAlwaysOn(Context ctx, boolean alwaysOn) {
         SharedPreferences sp = prefs(ctx);
         try {
@@ -218,23 +359,30 @@ public final class ChandelierBridge {
         } catch (Throwable t) {
             Log.w(TAG, "Failed to restore Chandelier timeouts: " + t);
         }
+        setSystemTouchEffectsEnabled(ctx, true);
     }
 
-    public static String readStatusSummary() {
+    public static String readStatusSummary(Context ctx) {
         StringBuilder sb = new StringBuilder();
-        sb.append("ECP init complete: ").append(isChandelierInitComplete())
-          .append("   |   ECP FW: ").append(getSystemProperty("hw.ecp.fw_version", "unknown")).append("\n");
+        String tz = getSystemProperty("persist.sys.timezone", "");
+        sb.append("ECP init: ").append(isChandelierInitComplete())
+          .append("  |  ECP FW: ").append(getSystemProperty("hw.ecp.fw_version", "unknown"))
+          .append("  |  TZ: ").append(tz.isEmpty() ? "unset (GMT)" : tz).append("\n");
         try {
             int ecpAddr = transactGetInt(SVC_KEYPAD, DESC_KEYPAD, TX_GET_ECP_ADDR);
             int hp = getHpTimeout();
             int bl = getBacklightTimeout();
             int sl = getAutoSlideTimeout();
-            sb.append("ECP Bus Address: ").append(ecpAddr)
-              .append("   |   Return-to-Honeywell Timer (HpTimeOut): ")
-              .append(hp == 0 ? "0 (Disabled — Kiosk stays active)" : (hp + " ms"))
-              .append("\nHoneywell Backlight Sleep: ")
-              .append(bl == 0 ? "0 (Always On / Kiosk Managed)" : (bl / 1000 + "s (" + bl + " ms)"))
-              .append("   |   Auto-Slideshow: ").append(sl == 0 ? "Off" : (sl + " ms"));
+            int sfx = Settings.System.getInt(ctx.getContentResolver(), Settings.System.SOUND_EFFECTS_ENABLED, 1);
+            String touchMode = formatTouchSoundMode(
+                    prefs(ctx).getString(KEY_TOUCH_SOUND_MODE, TOUCH_MODE_HONEYWELL_ONLY));
+            sb.append("ECP Addr: ").append(ecpAddr)
+              .append("  |  HpTimeOut: ").append(hp == 0 ? "0 (Kiosk stays active)" : (hp + " ms"))
+              .append("  |  Auto-Slideshow: ").append(sl == 0 ? "Off" : (sl + " ms"))
+              .append("\nBacklight Sleep: ")
+              .append(bl == 0 ? "0 (Always On)" : (bl / 1000 + "s"))
+              .append("  |  Honeywell Touch Beep: ").append(touchMode)
+              .append(" (active=").append(sfx == 1 ? "on" : "muted").append(")");
         } catch (Throwable t) {
             sb.append("KeypadManager Binder error: ").append(t.getMessage());
         }
@@ -266,10 +414,7 @@ public final class ChandelierBridge {
 
     public static boolean launchKiosk(Context ctx) {
         try {
-            // Construct explicit component intent WITHOUT FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
-            // and WITH FLAG_ACTIVITY_CLEAR_TOP | FLAG_ACTIVITY_SINGLE_TOP so any system
-            // Settings / chooser sub-activity pushed onto Kiosk Satellite's task is popped
-            // cleanly without restarting MainActivity's Flutter engine.
+            applyTouchSoundForForeground(ctx, PKG_KIOSK);
             Intent launch = new Intent(Intent.ACTION_MAIN);
             launch.addCategory(Intent.CATEGORY_LAUNCHER);
             launch.setClassName(PKG_KIOSK, CLS_KIOSK_MAIN);
@@ -286,6 +431,7 @@ public final class ChandelierBridge {
 
     public static boolean launchHoneywellSecurity(Context ctx) {
         try {
+            applyTouchSoundForForeground(ctx, PKG_SECURITY);
             Intent intent = new Intent(Intent.ACTION_MAIN);
             intent.addCategory(Intent.CATEGORY_HOME);
             intent.addCategory("android.intent.category.security.home");
@@ -301,6 +447,7 @@ public final class ChandelierBridge {
 
     public static boolean launchHoneywellSettings(Context ctx) {
         try {
+            applyTouchSoundForForeground(ctx, PKG_CHANDELIER_SETTINGS);
             Intent intent = new Intent(Intent.ACTION_MAIN);
             intent.setClassName(PKG_CHANDELIER_SETTINGS, CLS_CHANDELIER_SETTINGS);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

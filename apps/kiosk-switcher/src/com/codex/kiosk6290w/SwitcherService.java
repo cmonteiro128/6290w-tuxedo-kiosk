@@ -17,7 +17,6 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
-import android.os.SystemClock;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -29,14 +28,15 @@ import android.widget.TextView;
 /**
  * Persistent lightweight service that:
  * 1. Keeps Honeywell's HpTimeOut disabled so Kiosk Satellite isn't hijacked after 2 minutes.
- * 2. Launches Kiosk Satellite automatically at boot once Honeywell ECP init (chandelier.init.cp) completes.
- * 3. Renders a compact, draggable 1-tap floating toggle pill ("Alarm" <-> "← Kiosk"; long-press opens control UI).
+ * 2. Isolates Honeywell's touch beep so it only sounds inside Honeywell apps (not Kiosk Satellite).
+ * 3. Launches Kiosk Satellite automatically at boot once Honeywell ECP init (chandelier.init.cp) completes.
+ * 4. Renders a compact, draggable 1-tap floating toggle pill ("🛡 Alarm" <-> "⬅ Kiosk").
  */
 public class SwitcherService extends Service {
     private static final int NOTIF_ID = 6290;
     private static final int SCREEN_W = 1024;
     private static final int SCREEN_H = 600;
-    private static final long POLL_INTERVAL_MS = 800L;
+    private static final long POLL_INTERVAL_MS = 750L;
     private static final long IDLE_FADE_MS = 4000L;
     private static final long LONG_PRESS_MS = 1100L;
 
@@ -104,6 +104,7 @@ public class SwitcherService extends Service {
         pm = (PowerManager) getSystemService(POWER_SERVICE);
 
         startInForeground();
+        ChandelierBridge.ensurePlatformSanity(this);
         ChandelierBridge.ensureKioskFriendlyTimeouts(this);
 
         IntentFilter filter = new IntentFilter();
@@ -113,11 +114,12 @@ public class SwitcherService extends Service {
         registerReceiver(screenReceiver, filter);
 
         rebuildOverlay();
-        scheduleTopPoll(200L);
+        scheduleTopPoll(150L);
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        ChandelierBridge.ensurePlatformSanity(this);
         ChandelierBridge.ensureKioskFriendlyTimeouts(this);
         String reason = intent != null ? intent.getStringExtra("reason") : null;
         Log.i(ChandelierBridge.TAG, "SwitcherService onStartCommand reason=" + reason);
@@ -126,6 +128,13 @@ public class SwitcherService extends Service {
             bootLaunchDone = false;
             bootPollAttempts = 0;
             handler.removeCallbacks(bootWaitRunnable);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    GithubUpdater.maybeSyncClockIfPre2025(SwitcherService.this);
+                }
+            }, "ks6290w-clock").start();
+
             if (ChandelierBridge.isChandelierInitComplete()) {
                 handler.postDelayed(new Runnable() {
                     @Override
@@ -139,17 +148,20 @@ public class SwitcherService extends Service {
         } else if ("chandelier_init_cp".equals(reason)) {
             onChandelierInitCompleted();
         } else if ("control".equals(reason)) {
-            handleControlCommand(intent.getStringExtra("cmd"));
+            handleControlCommand(
+                    intent.getStringExtra("cmd"),
+                    intent.getStringExtra("tz"));
         } else if ("ui_refresh".equals(reason)) {
             rebuildOverlay();
             updatePillForForeground(true);
         }
 
-        scheduleTopPoll(250L);
+        scheduleTopPoll(200L);
         return START_STICKY;
     }
 
     private void onChandelierInitCompleted() {
+        ChandelierBridge.ensurePlatformSanity(this);
         ChandelierBridge.ensureKioskFriendlyTimeouts(this);
         if (!bootLaunchDone) {
             handler.removeCallbacks(bootWaitRunnable);
@@ -185,7 +197,7 @@ public class SwitcherService extends Service {
         }, 1200L);
     }
 
-    private void handleControlCommand(String cmd) {
+    private void handleControlCommand(String cmd, String tz) {
         if (cmd == null) return;
         SharedPreferences.Editor ed = ChandelierBridge.prefs(this).edit();
         if ("show_pill".equals(cmd) || "pill".equals(cmd)) {
@@ -204,6 +216,17 @@ public class SwitcherService extends Service {
             ChandelierBridge.restoreStockTimeouts(this);
         } else if ("apply_timeouts".equals(cmd)) {
             ChandelierBridge.ensureKioskFriendlyTimeouts(this);
+        } else if ("touch_honeywell_only".equals(cmd)) {
+            ed.putString(ChandelierBridge.KEY_TOUCH_SOUND_MODE, ChandelierBridge.TOUCH_MODE_HONEYWELL_ONLY).apply();
+            updatePillForForeground(true);
+        } else if ("touch_off".equals(cmd)) {
+            ed.putString(ChandelierBridge.KEY_TOUCH_SOUND_MODE, ChandelierBridge.TOUCH_MODE_ALWAYS_OFF).apply();
+            updatePillForForeground(true);
+        } else if ("touch_on".equals(cmd)) {
+            ed.putString(ChandelierBridge.KEY_TOUCH_SOUND_MODE, ChandelierBridge.TOUCH_MODE_ALWAYS_ON).apply();
+            updatePillForForeground(true);
+        } else if ("set_tz".equals(cmd) && tz != null && !tz.isEmpty()) {
+            ChandelierBridge.applyTimezonePreservingLocalWallClock(this, tz);
         }
     }
 
@@ -248,6 +271,7 @@ public class SwitcherService extends Service {
 
         final boolean isMini = "mini".equals(mode);
         TextView tv = new TextView(this);
+        tv.setSoundEffectsEnabled(false);
         tv.setGravity(Gravity.CENTER);
         tv.setTextColor(Color.WHITE);
         tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -259,7 +283,7 @@ public class SwitcherService extends Service {
         }
 
         int defaultX = SCREEN_W - (isMini ? 48 : 110);
-        int defaultY = 52; // Top-right corner just below 42px StatusBar — 100% clear on Honeywell, Kiosk & Switcher
+        int defaultY = 52; // Top-right corner just below 42px StatusBar
         int savedX = sp.getInt(ChandelierBridge.KEY_POS_X, defaultX);
         int savedY = sp.getInt(ChandelierBridge.KEY_POS_Y, defaultY);
 
@@ -349,7 +373,6 @@ public class SwitcherService extends Service {
                     case MotionEvent.ACTION_CANCEL:
                         handler.removeCallbacks(longPressTask);
                         if (dragged) {
-                            // Snap horizontally to nearest screen edge if within 60px
                             int viewW = Math.max(view.getWidth(), 60);
                             if (lp.x < 60) {
                                 lp.x = 0;
@@ -393,9 +416,18 @@ public class SwitcherService extends Service {
     }
 
     private void updatePillForForeground(boolean force) {
-        if (pillView == null) return;
         ComponentName top = ChandelierBridge.getTopActivity(this);
         String pkg = top != null ? top.getPackageName() : "";
+
+        // Always enforce per-app touch beep state even if overlay pill is hidden
+        if (force || !pkg.equals(lastTopPkg)) {
+            ChandelierBridge.applyTouchSoundForForeground(this, pkg);
+        }
+
+        if (pillView == null) {
+            lastTopPkg = pkg;
+            return;
+        }
         if (!force && pkg.equals(lastTopPkg)) return;
         lastTopPkg = pkg;
 
@@ -421,7 +453,6 @@ public class SwitcherService extends Service {
             pillView.setAlpha(0.94f);
         }
 
-        // Re-clamp X when label width changes so right-docked pill stays flush on screen
         pillView.post(new Runnable() {
             @Override
             public void run() {
@@ -433,7 +464,6 @@ public class SwitcherService extends Service {
                         wm.updateViewLayout(pillView, pillParams);
                     } catch (Throwable ignored) {}
                 } else if (w > 0 && pillParams.x > SCREEN_W - 160) {
-                    // Keep right-edge snapped pill flush to right edge
                     int savedX = ChandelierBridge.prefs(SwitcherService.this)
                             .getInt(ChandelierBridge.KEY_POS_X, SCREEN_W - w);
                     if (savedX >= SCREEN_W - 150) {

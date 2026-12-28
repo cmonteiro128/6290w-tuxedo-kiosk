@@ -33,24 +33,35 @@ Use a terminal with Android Platform Tools installed. Run from this repository's
 adb devices -l
 DEVICE='YOUR_ADB_SERIAL'
 adb -s "$DEVICE" shell getprop ro.software.version
-adb -s "$DEVICE" install ~/Downloads/kiosk-satellite-2026.12.39.armeabi-v7a.apk
+adb -s "$DEVICE" install ~/Downloads/kiosk-satellite-2026.12.40.armeabi-v7a.apk
+adb -s "$DEVICE" shell dpm set-device-owner me.jxl.kiosk_satellite/.KioskAdminReceiver
 adb -s "$DEVICE" shell monkey -p me.jxl.kiosk_satellite -c android.intent.category.LAUNCHER 1
 ```
 
+Setting `dpm set-device-owner` is recommended so Kiosk Satellite's built-in updater can install future app updates silently (the 6290W's stock Android 7.1.2 `PackageInstallerActivity` drops interactive package-session prompts).
+
 Complete the wizard on the keypad and connect to your Home Assistant instance. Choose Native Dashboards because the tested WebView is based on Chrome 52. Skip the optional Android Home role. Grant permissions as needed for the features you use. Confirm the dashboard loads before continuing.
 
-## 3. Install Switcher 1.0.1
+## 3. Install Switcher 1.1.0
 
 APK for the switcher app is bundled in the repo.
 
 ```bash
 sha256sum -c SHA256SUMS
-adb -s "$DEVICE" install artifacts/kiosk-switcher-6290w.apk
+adb -s "$DEVICE" install -r artifacts/kiosk-switcher-6290w.apk
 adb -s "$DEVICE" shell appops set com.codex.kiosk6290w SYSTEM_ALERT_WINDOW allow
 adb -s "$DEVICE" shell am start -n com.codex.kiosk6290w/.SwitchActivity --es target kiosk
 ```
 
-Tap **Alarm** to open Honeywell, then **Kiosk** to return. Drag the button away from important controls. Long-press it for settings. **Boot to Kiosk** defaults to on.
+Tap **Alarm** to open Honeywell, then **Kiosk** to return. Drag the button away from important controls. Long-press it for settings:
+
+- **Boot to Kiosk** defaults to on.
+- **Beeps: Honeywell Only** (default) silences Honeywell's system keypad touch beep while Kiosk Satellite is in the foreground—so you only hear Kiosk Satellite's own tap sounds in Kiosk, and Honeywell's keypad beeps when inside the Honeywell Alarm or Settings screens. Background Honeywell voice announcements, door chimes, and alarm tones remain active at all times.
+- **Check for Updates** pulls and installs new Switcher releases directly from this GitHub repository without needing ADB.
+- **Timezone / HTTPS certificate fix:** On startup, if `persist.sys.timezone` is unset, the Switcher sets `America/New_York` while preserving local wall-clock time so VISTA-20P panel clock sync produces accurate UTC timestamps for TLS certificates. To use a different IANA timezone, run:
+  ```bash
+  adb -s "$DEVICE" shell am broadcast -a com.codex.kiosk6290w.ACTION_CONTROL --es cmd set_tz --es tz America/Chicago
+  ```
 
 ## 4. Check operation
 
@@ -71,7 +82,7 @@ adb -s "$DEVICE" shell am start -n com.chandelier.security/.SecurityLauncherActi
 adb -s "$DEVICE" uninstall com.codex.kiosk6290w
 ```
 
-Compare Honeywell Display & Audio settings with your original values. To also delete Kiosk Satellite and its local configuration, run `adb -s "$DEVICE" uninstall me.jxl.kiosk_satellite`. App removal leaves existing ADB configuration unchanged.
+Compare Honeywell Display & Audio settings with your original values. To also delete Kiosk Satellite and its local configuration, clear Device Owner inside Kiosk Satellite's settings (if enabled) and run `adb -s "$DEVICE" uninstall me.jxl.kiosk_satellite`. App removal leaves existing ADB configuration unchanged.
 
 ## Build from source
 
