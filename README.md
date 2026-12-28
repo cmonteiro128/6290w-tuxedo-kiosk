@@ -15,9 +15,11 @@ The whole project uses just the microsd card and then ADB network control, so no
 
 ## 1. Obtaining ADB Access
 
-Download the file **6290W_adb_patch.zip** from the repo, and place it on a FAT32 micro-sd card that contains just one folder named _dload_, with the zip placed in that folder. Insert the microsd card into the keypad, and a popup should appear asking to install a firmware update. Hit ok, and the keypad should reboot with both USB and network ADB access enabled
+Download the file **6290W_adb_patch_v2.zip** from the repo, and place it on a FAT32 micro-sd card that contains just one folder named _dload_, with the zip placed in that folder. Insert the microsd card into the keypad, and a popup should appear asking to install a firmware update. Hit ok, and the keypad should reboot with both USB and network ADB access enabled
 
-If the keypad reboots cleanly but ADB still does not appear, try **6290W_adb_patch_v2.zip** instead. The v2 package uses the 4-argument recovery mount, replaces any pre-existing ADB-related properties in `/system/build.prop`, and also sets the USB configuration explicitly. Keep only one ZIP in `dload/` and use the same installation procedure. This variant is experimental on firmware `6290W_02.01.030.0004`; check that the keypad and your computer are on the same subnet with client isolation disabled, and test with `adb connect <keypad-ip>:5555`.
+The older **6290W_adb_patch.zip** (v1) is left in the repo for history only. It used a 5-argument recovery mount that failed to apply the patch in testing, so a keypad can reboot cleanly without enabling ADB. Do not use v1.
+
+The v2 package uses the 4-argument recovery mount that was confirmed to write `/system` in testing, replaces any pre-existing ADB-related properties in `/system/build.prop`, and also sets the USB configuration explicitly. It has not yet been confirmed on firmware `6290W_02.01.030.0004`; if ADB does not appear, check that the keypad and your computer are on the same subnet with client isolation disabled, then test with `adb connect <keypad-ip>:5555`.
 
 From here on, all commands can be executed remotely over the network.
 
