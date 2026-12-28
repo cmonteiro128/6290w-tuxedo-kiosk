@@ -17,6 +17,8 @@ The whole project uses just the microsd card and then ADB network control, so no
 
 Download the file **6290W_adb_patch.zip** from the repo, and place it on a FAT32 micro-sd card that contains just one folder named _dload_, with the zip placed in that folder. Insert the microsd card into the keypad, and a popup should appear asking to install a firmware update. Hit ok, and the keypad should reboot with both USB and network ADB access enabled
 
+If the keypad reboots cleanly but ADB still does not appear, try **6290W_adb_patch_v2.zip** instead. The v2 package uses the 4-argument recovery mount, replaces any pre-existing ADB-related properties in `/system/build.prop`, and also sets the USB configuration explicitly. Keep only one ZIP in `dload/` and use the same installation procedure. This variant is experimental on firmware `6290W_02.01.030.0004`; check that the keypad and your computer are on the same subnet with client isolation disabled, and test with `adb connect <keypad-ip>:5555`.
+
 From here on, all commands can be executed remotely over the network.
 
 ## 2. Install Kiosk Satellite
