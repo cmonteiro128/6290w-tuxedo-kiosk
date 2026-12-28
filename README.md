@@ -44,7 +44,7 @@ Complete the wizard on the keypad and connect to your Home Assistant instance. C
 
 ## 3. Install Switcher 1.1.0
 
-APK for the switcher app is bundled in the repo.
+Before installing the bundled APK, record the current value with `adb -s "$DEVICE" shell settings get secure install_non_market_apps`. Switcher 1.1.0 enables Android’s **Unknown Sources** setting system-wide on startup. Removing Switcher leaves that setting in place. If it was previously off, restore it after removal with `adb -s "$DEVICE" shell settings put secure install_non_market_apps 0`.
 
 ```bash
 sha256sum -c SHA256SUMS
@@ -56,7 +56,7 @@ adb -s "$DEVICE" shell am start -n com.codex.kiosk6290w/.SwitchActivity --es tar
 Tap **Alarm** to open Honeywell, then **Kiosk** to return. Drag the button away from important controls. Long-press it for settings:
 
 - **Boot to Kiosk** defaults to on.
-- **Beeps: Honeywell Only** (default) silences Honeywell's system keypad touch beep while Kiosk Satellite is in the foreground—so you only hear Kiosk Satellite's own tap sounds in Kiosk, and Honeywell's keypad beeps when inside the Honeywell Alarm or Settings screens. Background Honeywell voice announcements, door chimes, and alarm tones remain active at all times.
+- **Beeps: Honeywell Only** (default) silences Honeywell's system keypad touch beep while Kiosk Satellite is in the foreground—so you only hear Kiosk Satellite's own tap sounds in Kiosk, and Honeywell's keypad beeps when inside the Honeywell Alarm or Settings screens. Switcher leaves the audio stream used for Honeywell voice, chimes and alarms unchanged.
 - **Check for Updates** pulls and installs new Switcher releases directly from this GitHub repository without needing ADB.
 - **Timezone / HTTPS certificate fix:** On startup, if `persist.sys.timezone` is unset, the Switcher sets `America/New_York` while preserving local wall-clock time so VISTA-20P panel clock sync produces accurate UTC timestamps for TLS certificates. To use a different IANA timezone, run:
   ```bash
